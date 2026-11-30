@@ -1,0 +1,58 @@
+name: Remote token file validation
+
+on:
+  push:
+    branches: [validation/remote-token-file]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: remote-token-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          lfs: true
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Set up pnpm
+        uses: ./.github/actions/setup-pnpm
+      - name: Install Linux dependencies
+        uses: ./.github/actions/install-linux-packages
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build client JavaScript
+        run: pnpm run build-fast --client-only
+      - name: Type-check client
+        run: pnpm run typecheck-client
+      - name: Run targeted Node.js tests
+        run: |
+          pnpm run test-node \
+            --run src/vs/platform/environment/test/node/argv.test.ts \
+            --run src/vs/platform/remote/test/common/connectionToken.test.ts \
+            --run src/vs/platform/remote/test/node/remoteConnectionToken.test.ts \
+            --run src/vs/server/test/node/serverConnectionToken.test.ts \
+            --run src/vs/workbench/services/extensions/test/common/directRemoteAuthority.test.ts
+      - name: Download Electron
+        run: pnpm run electron
+      - name: Run window state tests
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          xvfb-run -a ./scripts/test.sh --run src/vs/platform/windows/test/electron-main/windowsStateHandler.test.ts
+        env:
+          VSCODE_SKIP_PRELAUNCH: '1'
